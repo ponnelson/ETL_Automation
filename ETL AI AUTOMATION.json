@@ -1,0 +1,1144 @@
+{
+  "name": "ETL AI AUTOMATION",
+  "nodes": [
+    {
+      "parameters": {
+        "formTitle": "File Upload",
+        "formDescription": "Upload the student data",
+        "formFields": {
+          "values": [
+            {
+              "fieldLabel": "File Upload",
+              "fieldType": "file"
+            }
+          ]
+        },
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "type": "n8n-nodes-base.formTrigger",
+      "typeVersion": 2.6,
+      "position": [
+        0,
+        0
+      ],
+      "id": "bb75ec95-9cc4-48f3-bead-63eef67735f2",
+      "name": "CSV Upload",
+      "webhookId": "343ae54b-a7dd-46c9-a571-55b7876a3c73"
+    },
+    {
+      "parameters": {
+        "binaryPropertyName": "File_Upload",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.extractFromFile",
+      "typeVersion": 1.2,
+      "position": [
+        224,
+        0
+      ],
+      "id": "318bcade-f8bd-4613-803d-df82e83e0dee",
+      "name": "Extract from File"
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=  Clean this student enrollement row and return  ONLY a JSON objecct\n\nRow data : {{ JSON.stringify($json) }}\n\nRules:\n- Name: Title Case ( Manoj K)\n- Email: if invalid set  INVALID+EMAIL\n- Phone: if less than 10 digit set MISSING\n- Course: only Phython or Machine Learning or data Science\n- Fee_Paid: yes/YES = true , no/NO = false\n- City: Title Case, empty = UNKNOWN\n- Enrollement_Date: convert to YYYY-MM-DD\n\nreturn only raw JSON. No explaination. No markdown.\n\n",
+        "messages": {
+          "messageValues": []
+        },
+        "batching": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.chainLlm",
+      "typeVersion": 1.9,
+      "position": [
+        448,
+        0
+      ],
+      "id": "d77f9ae9-9b4f-422a-853a-13c87e5a5aeb",
+      "name": "Basic LLM Chain"
+    },
+    {
+      "parameters": {
+        "model": {
+          "__rl": true,
+          "value": "gpt-4.1-mini",
+          "mode": "list",
+          "cachedResultName": "gpt-4.1-mini"
+        },
+        "builtInTools": {},
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenAi",
+      "typeVersion": 1.3,
+      "position": [
+        384,
+        208
+      ],
+      "id": "36478ac8-2069-4a68-bb09-6f022f381f8e",
+      "name": "OpenAI Chat Model",
+      "credentials": {
+        "openAiApi": {
+          "id": "2g77TTdsyWtMH4Kd",
+          "name": "OpenAI account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const emailRegex = /^[^\\s@]+@[^\\s@]+\\.[^\\s@]{2,}$/;\n\nfunction extractRecords(raw) {\n  if (!raw) return [];\n  if (Array.isArray(raw)) return raw;\n  if (typeof raw === \"object\") return [raw];\n\n  if (typeof raw === \"string\") {\n    // Strip ```json ... ``` fences if the AI included them\n    const cleanedText = raw\n      .replace(/^```(?:json)?\\s*/i, \"\")\n      .replace(/\\s*```$/i, \"\")\n      .trim();\n\n    const parsed = JSON.parse(cleanedText);\n    return Array.isArray(parsed) ? parsed : [parsed];\n  }\n\n  return [];\n}\n\nfunction cleanPhone(phone) {\n  if (!phone) return null;\n  const digits = String(phone).replace(/\\D/g, \"\");\n  // Normalize 10-digit or 12-digit (91XXXXXXXXXX) Indian numbers\n  if (digits.length === 12 && digits.startsWith(\"91\")) {\n    return digits.slice(2);\n  }\n  return digits.length === 10 ? digits : null;\n}\n\nfunction cleanBoolean(val) {\n  if (typeof val === \"boolean\") return val;\n  if (typeof val === \"string\") {\n    const v = val.trim().toLowerCase();\n    if (v === \"true\" || v === \"yes\" || v === \"paid\") return true;\n    if (v === \"false\" || v === \"no\" || v === \"unpaid\") return false;\n  }\n  return Boolean(val);\n}\n\nfunction cleanDate(dateStr) {\n  if (!dateStr) return null;\n  const d = new Date(dateStr);\n  return Number.isNaN(d.getTime()) ? null : d.toISOString().split(\"T\")[0];\n}\n\nconst outputItems = [];\n\nfor (const inputItem of $input.all()) {\n  // Adjust \"data\" / \"output\" / \"text\" depending on your previous AI node's field name\n  const payload =\n    inputItem.json.output ??\n    inputItem.json.text ??\n    inputItem.json.data ??\n    inputItem.json;\n\n  const records = extractRecords(payload);\n\n  for (const rec of records) {\n    const rawEmail = typeof rec.Email === \"string\" ? rec.Email.trim().toLowerCase() : \"\";\n    const emailValid = emailRegex.test(rawEmail);\n\n    const phone = cleanPhone(rec.Phone);\n    const enrolledDate = cleanDate(rec.Enrolled_Date);\n    const feePaid = cleanBoolean(rec.Fee_Paid);\n\n    const issues = [];\n    if (!rec.Student_ID) issues.push(\"missing_student_id\");\n    if (!rec.Name) issues.push(\"missing_name\");\n    if (!emailValid) issues.push(\"invalid_email\");\n    if (!phone) issues.push(\"invalid_phone\");\n    if (!enrolledDate) issues.push(\"invalid_date\");\n\n    outputItems.push({\n      json: {\n        student_id: String(rec.Student_ID ?? \"\").trim().toUpperCase(),\n        name: String(rec.Name ?? \"\").trim(),\n        email: emailValid ? rawEmail : null,\n        raw_email: rec.Email ?? null,\n        phone,\n        course: String(rec.Course ?? \"\").trim(),\n        fee_paid: feePaid,\n        city: String(rec.City ?? \"\").trim(),\n        enrolled_date: enrolledDate,\n        is_valid: issues.length === 0,\n        issues,\n      },\n    });\n  }\n}\n\nreturn outputItems;"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        816,
+        0
+      ],
+      "id": "ce3243b3-9947-4adc-8a25-a1c8804645c5",
+      "name": "Code in JavaScript"
+    },
+    {
+      "parameters": {
+        "options": {}
+      },
+      "type": "n8n-nodes-base.convertToFile",
+      "typeVersion": 1.2,
+      "position": [
+        1040,
+        0
+      ],
+      "id": "913989dd-a0e5-4d81-8e14-493b6c390249",
+      "name": "Convert to File"
+    }
+  ],
+  "pinData": {
+    "Code in JavaScript": [
+      {
+        "json": {
+          "student_id": "STU1001",
+          "name": "Manoj K",
+          "email": null,
+          "raw_email": "INVALID+EMAIL",
+          "phone": "9876543210",
+          "course": "Python",
+          "fee_paid": true,
+          "city": "Chennai",
+          "enrolled_date": "2025-05-23",
+          "is_valid": false,
+          "issues": [
+            "invalid_email"
+          ]
+        },
+        "pairedItem": {
+          "item": 0
+        }
+      },
+      {
+        "json": {
+          "student_id": "STU1002",
+          "name": "Priya S",
+          "email": "priya.s@yahoo.com",
+          "raw_email": "priya.s@yahoo.com",
+          "phone": null,
+          "course": "Machine Learning",
+          "fee_paid": false,
+          "city": "Coimbatore",
+          "enrolled_date": "2025-05-06",
+          "is_valid": false,
+          "issues": [
+            "invalid_phone"
+          ]
+        },
+        "pairedItem": {
+          "item": 1
+        }
+      },
+      {
+        "json": {
+          "student_id": "STU1003",
+          "name": "Ravi Kumar",
+          "email": null,
+          "raw_email": "INVALID+EMAIL",
+          "phone": "9123456789",
+          "course": "",
+          "fee_paid": true,
+          "city": "Madurai",
+          "enrolled_date": "2025-02-19",
+          "is_valid": false,
+          "issues": [
+            "invalid_email"
+          ]
+        },
+        "pairedItem": {
+          "item": 2
+        }
+      },
+      {
+        "json": {
+          "student_id": "STU1004",
+          "name": "Anitha R",
+          "email": "anitha@gmail.com",
+          "raw_email": "anitha@gmail.com",
+          "phone": "9000011111",
+          "course": "Machine Learning",
+          "fee_paid": false,
+          "city": "Chennai",
+          "enrolled_date": "2025-04-05",
+          "is_valid": true,
+          "issues": []
+        },
+        "pairedItem": {
+          "item": 3
+        }
+      },
+      {
+        "json": {
+          "student_id": "STU1005",
+          "name": "Karthik",
+          "email": null,
+          "raw_email": "INVALID+EMAIL",
+          "phone": null,
+          "course": "Python",
+          "fee_paid": true,
+          "city": "",
+          "enrolled_date": "2025-02-08",
+          "is_valid": false,
+          "issues": [
+            "invalid_email",
+            "invalid_phone"
+          ]
+        },
+        "pairedItem": {
+          "item": 4
+        }
+      },
+      {
+        "json": {
+          "student_id": "STU1006",
+          "name": "Deepa M",
+          "email": "deepam@gmail.com",
+          "raw_email": "deepam@gmail.com",
+          "phone": "8123456789",
+          "course": "data Science",
+          "fee_paid": true,
+          "city": "Salem",
+          "enrolled_date": "2025-03-09",
+          "is_valid": true,
+          "issues": []
+        },
+        "pairedItem": {
+          "item": 5
+        }
+      },
+      {
+        "json": {
+          "student_id": "STU1007",
+          "name": "Suresh T",
+          "email": null,
+          "raw_email": "INVALID+EMAIL",
+          "phone": "7654321098",
+          "course": "Python",
+          "fee_paid": false,
+          "city": "Trichy",
+          "enrolled_date": "2025-01-14",
+          "is_valid": false,
+          "issues": [
+            "invalid_email"
+          ]
+        },
+        "pairedItem": {
+          "item": 6
+        }
+      },
+      {
+        "json": {
+          "student_id": "STU1008",
+          "name": "Kavitha",
+          "email": "kavitha99@gmail.com",
+          "raw_email": "kavitha99@gmail.com",
+          "phone": "9988776655",
+          "course": "Machine Learning",
+          "fee_paid": true,
+          "city": "Chennai",
+          "enrolled_date": "2025-01-15",
+          "is_valid": true,
+          "issues": []
+        },
+        "pairedItem": {
+          "item": 7
+        }
+      },
+      {
+        "json": {
+          "student_id": "STU1009",
+          "name": "Rajesh Kk",
+          "email": null,
+          "raw_email": "INVALID+EMAIL",
+          "phone": "8877665544",
+          "course": "PYTHON",
+          "fee_paid": true,
+          "city": "Coimbatore",
+          "enrolled_date": "2025-05-15",
+          "is_valid": false,
+          "issues": [
+            "invalid_email"
+          ]
+        },
+        "pairedItem": {
+          "item": 8
+        }
+      },
+      {
+        "json": {
+          "student_id": "STU1010",
+          "name": "Nithya R",
+          "email": "nithyar@yahoo.com",
+          "raw_email": "nithyar@yahoo.com",
+          "phone": "9765432109",
+          "course": "Data Science",
+          "fee_paid": false,
+          "city": "Madurai",
+          "enrolled_date": "2025-04-25",
+          "is_valid": true,
+          "issues": []
+        },
+        "pairedItem": {
+          "item": 9
+        }
+      },
+      {
+        "json": {
+          "student_id": "STU1011",
+          "name": "Arun P",
+          "email": "arunp@gmail.com",
+          "raw_email": "arunp@gmail.com",
+          "phone": "7788990011",
+          "course": "INVALID",
+          "fee_paid": true,
+          "city": "Chennai",
+          "enrolled_date": "2025-06-17",
+          "is_valid": true,
+          "issues": []
+        },
+        "pairedItem": {
+          "item": 10
+        }
+      },
+      {
+        "json": {
+          "student_id": "STU1012",
+          "name": "Meena D",
+          "email": null,
+          "raw_email": "INVALID+EMAIL",
+          "phone": null,
+          "course": "Machine Learning",
+          "fee_paid": true,
+          "city": "Salem",
+          "enrolled_date": "2025-02-21",
+          "is_valid": false,
+          "issues": [
+            "invalid_email",
+            "invalid_phone"
+          ]
+        },
+        "pairedItem": {
+          "item": 11
+        }
+      },
+      {
+        "json": {
+          "student_id": "STU1013",
+          "name": "Santhosh V",
+          "email": "santhoshv@gmail.com",
+          "raw_email": "santhoshv@gmail.com",
+          "phone": "9900112233",
+          "course": "Python",
+          "fee_paid": false,
+          "city": "Trichy",
+          "enrolled_date": "2025-01-26",
+          "is_valid": true,
+          "issues": []
+        },
+        "pairedItem": {
+          "item": 12
+        }
+      },
+      {
+        "json": {
+          "student_id": "STU1014",
+          "name": "Lakshmi",
+          "email": null,
+          "raw_email": "INVALID+EMAIL",
+          "phone": "8811223344",
+          "course": "data Science",
+          "fee_paid": true,
+          "city": "Chennai",
+          "enrolled_date": "2025-03-07",
+          "is_valid": false,
+          "issues": [
+            "invalid_email"
+          ]
+        },
+        "pairedItem": {
+          "item": 13
+        }
+      },
+      {
+        "json": {
+          "student_id": "STU1015",
+          "name": "Vijay S",
+          "email": "vijays@yahoo.com",
+          "raw_email": "vijays@yahoo.com",
+          "phone": "9922334455",
+          "course": "Machine Learning",
+          "fee_paid": true,
+          "city": "Coimbatore",
+          "enrolled_date": "2025-04-24",
+          "is_valid": true,
+          "issues": []
+        },
+        "pairedItem": {
+          "item": 14
+        }
+      },
+      {
+        "json": {
+          "student_id": "STU1016",
+          "name": "Pooja N",
+          "email": "poojan@gmail.com",
+          "raw_email": "poojan@gmail.com",
+          "phone": "9090909090",
+          "course": "PYTHON",
+          "fee_paid": false,
+          "city": "UNKNOWN",
+          "enrolled_date": "2025-02-16",
+          "is_valid": true,
+          "issues": []
+        },
+        "pairedItem": {
+          "item": 15
+        }
+      },
+      {
+        "json": {
+          "student_id": "STU1017",
+          "name": "Dinesh R",
+          "email": null,
+          "raw_email": "INVALID+EMAIL",
+          "phone": "8080808080",
+          "course": "INVALID",
+          "fee_paid": true,
+          "city": "Madurai",
+          "enrolled_date": "2025-02-23",
+          "is_valid": false,
+          "issues": [
+            "invalid_email"
+          ]
+        },
+        "pairedItem": {
+          "item": 16
+        }
+      },
+      {
+        "json": {
+          "student_id": "STU1018",
+          "name": "Saranya",
+          "email": "saranya22@gmail.com",
+          "raw_email": "saranya22@gmail.com",
+          "phone": null,
+          "course": "INVALID+EMAIL",
+          "fee_paid": true,
+          "city": "Chennai",
+          "enrolled_date": "2025-02-11",
+          "is_valid": false,
+          "issues": [
+            "invalid_phone"
+          ]
+        },
+        "pairedItem": {
+          "item": 17
+        }
+      },
+      {
+        "json": {
+          "student_id": "STU1019",
+          "name": "Bala K",
+          "email": null,
+          "raw_email": "INVALID+EMAIL",
+          "phone": "7070707070",
+          "course": "Machine Learning",
+          "fee_paid": false,
+          "city": "Salem",
+          "enrolled_date": "2025-06-12",
+          "is_valid": false,
+          "issues": [
+            "invalid_email"
+          ]
+        },
+        "pairedItem": {
+          "item": 18
+        }
+      },
+      {
+        "json": {
+          "student_id": "STU1020",
+          "name": "Revathi M",
+          "email": "revathim@yahoo.com",
+          "raw_email": "revathim@yahoo.com",
+          "phone": "9191919191",
+          "course": "INVALID+EMAIL",
+          "fee_paid": true,
+          "city": "Trichy",
+          "enrolled_date": "2025-06-12",
+          "is_valid": true,
+          "issues": []
+        },
+        "pairedItem": {
+          "item": 19
+        }
+      },
+      {
+        "json": {
+          "student_id": "STU1021",
+          "name": "Muthu S",
+          "email": "muthus@gmail.com",
+          "raw_email": "muthus@gmail.com",
+          "phone": "8282828282",
+          "course": "Python",
+          "fee_paid": true,
+          "city": "Chennai",
+          "enrolled_date": "2025-02-24",
+          "is_valid": true,
+          "issues": []
+        },
+        "pairedItem": {
+          "item": 20
+        }
+      },
+      {
+        "json": {
+          "student_id": "STU1022",
+          "name": "Geetha",
+          "email": null,
+          "raw_email": "INVALID+EMAIL",
+          "phone": "9393939393",
+          "course": "DATA SCIENCE",
+          "fee_paid": false,
+          "city": "Coimbatore",
+          "enrolled_date": "2025-05-08",
+          "is_valid": false,
+          "issues": [
+            "invalid_email"
+          ]
+        },
+        "pairedItem": {
+          "item": 21
+        }
+      },
+      {
+        "json": {
+          "student_id": "STU1023",
+          "name": "Prasanth J",
+          "email": "prasanthj@gmail.com",
+          "raw_email": "prasanthj@gmail.com",
+          "phone": "7474747474",
+          "course": "INVALID",
+          "fee_paid": true,
+          "city": "Madurai",
+          "enrolled_date": "2025-03-05",
+          "is_valid": true,
+          "issues": []
+        },
+        "pairedItem": {
+          "item": 22
+        }
+      },
+      {
+        "json": {
+          "student_id": "STU1024",
+          "name": "Divya P",
+          "email": "divyap@yahoo.com",
+          "raw_email": "divyap@yahoo.com",
+          "phone": "8585858585",
+          "course": "Machine Learning",
+          "fee_paid": true,
+          "city": "Chennai",
+          "enrolled_date": "2025-06-10",
+          "is_valid": true,
+          "issues": []
+        },
+        "pairedItem": {
+          "item": 23
+        }
+      },
+      {
+        "json": {
+          "student_id": "STU1025",
+          "name": "Senthil K",
+          "email": null,
+          "raw_email": "INVALID+EMAIL",
+          "phone": null,
+          "course": "PYTHON",
+          "fee_paid": false,
+          "city": "Trichy",
+          "enrolled_date": "2025-05-15",
+          "is_valid": false,
+          "issues": [
+            "invalid_email",
+            "invalid_phone"
+          ]
+        },
+        "pairedItem": {
+          "item": 24
+        }
+      },
+      {
+        "json": {
+          "student_id": "STU1026",
+          "name": "Janaki R",
+          "email": "janakir@gmail.com",
+          "raw_email": "janakir@gmail.com",
+          "phone": "9696969696",
+          "course": "data Science",
+          "fee_paid": true,
+          "city": "Salem",
+          "enrolled_date": "2025-05-02",
+          "is_valid": true,
+          "issues": []
+        },
+        "pairedItem": {
+          "item": 25
+        }
+      },
+      {
+        "json": {
+          "student_id": "STU1027",
+          "name": "Ramesh M",
+          "email": null,
+          "raw_email": "INVALID+EMAIL",
+          "phone": "7878787878",
+          "course": "Python",
+          "fee_paid": true,
+          "city": "Chennai",
+          "enrolled_date": "2025-03-01",
+          "is_valid": false,
+          "issues": [
+            "invalid_email"
+          ]
+        },
+        "pairedItem": {
+          "item": 26
+        }
+      },
+      {
+        "json": {
+          "student_id": "STU1028",
+          "name": "Usha D",
+          "email": "ushad@gmail.com",
+          "raw_email": "ushad@gmail.com",
+          "phone": "8989898989",
+          "course": "Machine Learning",
+          "fee_paid": false,
+          "city": "Madurai",
+          "enrolled_date": "2025-04-21",
+          "is_valid": true,
+          "issues": []
+        },
+        "pairedItem": {
+          "item": 27
+        }
+      },
+      {
+        "json": {
+          "student_id": "STU1029",
+          "name": "Gopal V",
+          "email": null,
+          "raw_email": "INVALID+EMAIL",
+          "phone": "9010101010",
+          "course": "INVALID",
+          "fee_paid": true,
+          "city": "Coimbatore",
+          "enrolled_date": "2025-01-12",
+          "is_valid": false,
+          "issues": [
+            "invalid_email"
+          ]
+        },
+        "pairedItem": {
+          "item": 28
+        }
+      },
+      {
+        "json": {
+          "student_id": "STU1030",
+          "name": "Thenmozhi",
+          "email": "thenmozhi@gmail.com",
+          "raw_email": "thenmozhi@gmail.com",
+          "phone": "8121212121",
+          "course": "Machine Learning",
+          "fee_paid": true,
+          "city": "UNKNOWN",
+          "enrolled_date": "2025-04-13",
+          "is_valid": true,
+          "issues": []
+        },
+        "pairedItem": {
+          "item": 29
+        }
+      },
+      {
+        "json": {
+          "student_id": "STU1031",
+          "name": "Arjun C",
+          "email": "arjunc@gmail.com",
+          "raw_email": "arjunc@gmail.com",
+          "phone": "7232323232",
+          "course": "INVALID+EMAIL",
+          "fee_paid": false,
+          "city": "Trichy",
+          "enrolled_date": "2025-01-15",
+          "is_valid": true,
+          "issues": []
+        },
+        "pairedItem": {
+          "item": 30
+        }
+      },
+      {
+        "json": {
+          "student_id": "STU1032",
+          "name": "Swetha L",
+          "email": null,
+          "raw_email": "INVALID+EMAIL",
+          "phone": null,
+          "course": "data Science",
+          "fee_paid": true,
+          "city": "Chennai",
+          "enrolled_date": "2025-05-26",
+          "is_valid": false,
+          "issues": [
+            "invalid_email",
+            "invalid_phone"
+          ]
+        },
+        "pairedItem": {
+          "item": 31
+        }
+      },
+      {
+        "json": {
+          "student_id": "STU1033",
+          "name": "Naveen B",
+          "email": "naveenb@gmail.com",
+          "raw_email": "naveenb@gmail.com",
+          "phone": "9343434343",
+          "course": "Python",
+          "fee_paid": true,
+          "city": "Salem",
+          "enrolled_date": "2025-06-23",
+          "is_valid": true,
+          "issues": []
+        },
+        "pairedItem": {
+          "item": 32
+        }
+      },
+      {
+        "json": {
+          "student_id": "STU1034",
+          "name": "Mala S",
+          "email": "malas@yahoo.com",
+          "raw_email": "malas@yahoo.com",
+          "phone": "8454545454",
+          "course": "Machine Learning",
+          "fee_paid": false,
+          "city": "Chennai",
+          "enrolled_date": "2025-03-21",
+          "is_valid": true,
+          "issues": []
+        },
+        "pairedItem": {
+          "item": 33
+        }
+      },
+      {
+        "json": {
+          "student_id": "STU1035",
+          "name": "Karthi P",
+          "email": null,
+          "raw_email": "INVALID+EMAIL",
+          "phone": "7565656565",
+          "course": "Python",
+          "fee_paid": true,
+          "city": "Coimbatore",
+          "enrolled_date": "2025-02-14",
+          "is_valid": false,
+          "issues": [
+            "invalid_email"
+          ]
+        },
+        "pairedItem": {
+          "item": 34
+        }
+      },
+      {
+        "json": {
+          "student_id": "STU1036",
+          "name": "Suganya T",
+          "email": "suganyt@gmail.com",
+          "raw_email": "suganyt@gmail.com",
+          "phone": "9676767676",
+          "course": "Data Science",
+          "fee_paid": true,
+          "city": "Madurai",
+          "enrolled_date": "2025-04-10",
+          "is_valid": true,
+          "issues": []
+        },
+        "pairedItem": {
+          "item": 35
+        }
+      },
+      {
+        "json": {
+          "student_id": "STU1037",
+          "name": "Venkat R",
+          "email": null,
+          "raw_email": "INVALID+EMAIL",
+          "phone": "8787878787",
+          "course": "python",
+          "fee_paid": false,
+          "city": "Trichy",
+          "enrolled_date": "2025-02-12",
+          "is_valid": false,
+          "issues": [
+            "invalid_email"
+          ]
+        },
+        "pairedItem": {
+          "item": 36
+        }
+      },
+      {
+        "json": {
+          "student_id": "STU1038",
+          "name": "Indira K",
+          "email": "indirak@gmail.com",
+          "raw_email": "indirak@gmail.com",
+          "phone": null,
+          "course": "INVALID+EMAIL",
+          "fee_paid": true,
+          "city": "Chennai",
+          "enrolled_date": "2025-06-01",
+          "is_valid": false,
+          "issues": [
+            "invalid_phone"
+          ]
+        },
+        "pairedItem": {
+          "item": 37
+        }
+      },
+      {
+        "json": {
+          "student_id": "STU1039",
+          "name": "Mohan J",
+          "email": "mohanj@yahoo.com",
+          "raw_email": "mohanj@yahoo.com",
+          "phone": "9898989898",
+          "course": "Python",
+          "fee_paid": true,
+          "city": "Salem",
+          "enrolled_date": "2025-01-23",
+          "is_valid": true,
+          "issues": []
+        },
+        "pairedItem": {
+          "item": 38
+        }
+      },
+      {
+        "json": {
+          "student_id": "STU1040",
+          "name": "Dharani S",
+          "email": null,
+          "raw_email": "INVALID+EMAIL",
+          "phone": "7909090909",
+          "course": "Data Science",
+          "fee_paid": false,
+          "city": "UNKNOWN",
+          "enrolled_date": "2025-04-19",
+          "is_valid": false,
+          "issues": [
+            "invalid_email"
+          ]
+        },
+        "pairedItem": {
+          "item": 39
+        }
+      },
+      {
+        "json": {
+          "student_id": "STU1041",
+          "name": "Kishore M",
+          "email": "kishorem@gmail.com",
+          "raw_email": "kishorem@gmail.com",
+          "phone": "8010101010",
+          "course": "Machine Learning",
+          "fee_paid": true,
+          "city": "Chennai",
+          "enrolled_date": "2025-02-21",
+          "is_valid": true,
+          "issues": []
+        },
+        "pairedItem": {
+          "item": 40
+        }
+      },
+      {
+        "json": {
+          "student_id": "STU1042",
+          "name": "Padma V",
+          "email": null,
+          "raw_email": "INVALID+EMAIL",
+          "phone": "9121212121",
+          "course": "PYTHON",
+          "fee_paid": true,
+          "city": "Coimbatore",
+          "enrolled_date": "2025-03-22",
+          "is_valid": false,
+          "issues": [
+            "invalid_email"
+          ]
+        },
+        "pairedItem": {
+          "item": 41
+        }
+      },
+      {
+        "json": {
+          "student_id": "STU1043",
+          "name": "Balaji T",
+          "email": "balajit@gmail.com",
+          "raw_email": "balajit@gmail.com",
+          "phone": "7232323232",
+          "course": "Data Science",
+          "fee_paid": false,
+          "city": "Madurai",
+          "enrolled_date": "2025-03-17",
+          "is_valid": true,
+          "issues": []
+        },
+        "pairedItem": {
+          "item": 42
+        }
+      },
+      {
+        "json": {
+          "student_id": "STU1044",
+          "name": "Rekha N",
+          "email": "rekhan@yahoo.com",
+          "raw_email": "rekhan@yahoo.com",
+          "phone": null,
+          "course": "INVALID+EMAIL",
+          "fee_paid": true,
+          "city": "Chennai",
+          "enrolled_date": "2025-02-05",
+          "is_valid": false,
+          "issues": [
+            "invalid_phone"
+          ]
+        },
+        "pairedItem": {
+          "item": 43
+        }
+      },
+      {
+        "json": {
+          "student_id": "STU1045",
+          "name": "Selvam K",
+          "email": null,
+          "raw_email": "INVALID+EMAIL",
+          "phone": "8343434343",
+          "course": "Machine Learning",
+          "fee_paid": true,
+          "city": "Salem",
+          "enrolled_date": "2025-02-28",
+          "is_valid": false,
+          "issues": [
+            "invalid_email"
+          ]
+        },
+        "pairedItem": {
+          "item": 44
+        }
+      },
+      {
+        "json": {
+          "student_id": "STU1046",
+          "name": "Chitra R",
+          "email": "chitrar@gmail.com",
+          "raw_email": "chitrar@gmail.com",
+          "phone": "9454545454",
+          "course": "INVALID+EMAIL",
+          "fee_paid": false,
+          "city": "Trichy",
+          "enrolled_date": "2025-03-15",
+          "is_valid": true,
+          "issues": []
+        },
+        "pairedItem": {
+          "item": 45
+        }
+      },
+      {
+        "json": {
+          "student_id": "STU1047",
+          "name": "Ganesh P",
+          "email": null,
+          "raw_email": "INVALID+EMAIL",
+          "phone": "7565656565",
+          "course": "Python",
+          "fee_paid": true,
+          "city": "Chennai",
+          "enrolled_date": "2025-06-27",
+          "is_valid": false,
+          "issues": [
+            "invalid_email"
+          ]
+        },
+        "pairedItem": {
+          "item": 46
+        }
+      },
+      {
+        "json": {
+          "student_id": "STU1048",
+          "name": "Latha S",
+          "email": "lathas@gmail.com",
+          "raw_email": "lathas@gmail.com",
+          "phone": "8676767676",
+          "course": "Data Science",
+          "fee_paid": true,
+          "city": "Coimbatore",
+          "enrolled_date": "2025-04-04",
+          "is_valid": true,
+          "issues": []
+        },
+        "pairedItem": {
+          "item": 47
+        }
+      },
+      {
+        "json": {
+          "student_id": "STU1049",
+          "name": "Suresh B",
+          "email": null,
+          "raw_email": "INVALID+EMAIL",
+          "phone": null,
+          "course": "Python",
+          "fee_paid": false,
+          "city": "Madurai",
+          "enrolled_date": "2025-04-20",
+          "is_valid": false,
+          "issues": [
+            "invalid_email",
+            "invalid_phone"
+          ]
+        },
+        "pairedItem": {
+          "item": 48
+        }
+      },
+      {
+        "json": {
+          "student_id": "STU1050",
+          "name": "Ammu K",
+          "email": "ammuk@gmail.com",
+          "raw_email": "ammuk@gmail.com",
+          "phone": "9787878787",
+          "course": "Machine Learning",
+          "fee_paid": true,
+          "city": "Chennai",
+          "enrolled_date": "2025-02-13",
+          "is_valid": true,
+          "issues": []
+        },
+        "pairedItem": {
+          "item": 49
+        }
+      }
+    ]
+  },
+  "connections": {
+    "CSV Upload": {
+      "main": [
+        [
+          {
+            "node": "Extract from File",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract from File": {
+      "main": [
+        [
+          {
+            "node": "Basic LLM Chain",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenAI Chat Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Basic LLM Chain",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Basic LLM Chain": {
+      "main": [
+        [
+          {
+            "node": "Code in JavaScript",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code in JavaScript": {
+      "main": [
+        [
+          {
+            "node": "Convert to File",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "versionId": "a6f75c96-0ea5-431d-ae28-ca1bfbbbf99f",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "2d21955492a0d9e4dce25d20cb74b3ec517f483dfe42bddff64f1f1fd7819f41"
+  },
+  "nodeGroups": [],
+  "id": "VZH34yjOcP4xvMzJ",
+  "tags": []
+}
